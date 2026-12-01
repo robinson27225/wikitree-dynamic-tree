@@ -25,6 +25,11 @@ import {
     layoutToFill,
     BANNER_FONTS,
     BANNER_FRAME,
+    PROFILE_HEADER,
+    BANNER_SCREENS,
+    DEFAULT_BANNER_SCREEN,
+    profileCardWidth,
+    bannerClearZone,
     buildBannerShape,
     frameOf,
     unseenRows,
@@ -39,6 +44,11 @@ import {
     kindById,
     namesOf,
     splitSurnames,
+    isPrivatePerson,
+    PALETTES,
+    VERSION,
+    setPalette,
+    paletteById,
     splitNames,
     hashString,
     layoutWords,
@@ -695,6 +705,24 @@ describe("first and middle names", () => {
     });
 });
 
+describe("parentEdges for one side of the family", () => {
+    const person = { Father: 11, Mother: 12, BioFather: 21, BioMother: 22, DataStatus: { Father: 5, Mother: 5 } };
+
+    it("gives only the father's links, or only the mother's, when asked", () => {
+        expect(parentEdges(person, "father")).toEqual([
+            { id: 21, adoptive: false },
+            { id: 11, adoptive: true },
+        ]);
+        expect(parentEdges(person, "mother")).toEqual([
+            { id: 22, adoptive: false },
+            { id: 12, adoptive: true },
+        ]);
+        expect(parentEdges(person)).toHaveLength(4);
+        expect(parentEdges(person, "")).toHaveLength(4);
+        expect(parentEdges({ Mother: 12 }, "father")).toEqual([]);
+    });
+});
+
 describe("parentEdges", () => {
     it("is the parents shown on the profile when they are the birth parents", () => {
         expect(parentEdges({ Father: 11, Mother: 12, DataStatus: { Father: 20, Mother: 30 } })).toEqual([
@@ -1068,11 +1096,11 @@ describe("the note about names that did not fit", () => {
 describe("the wide banner", () => {
     const words = Array.from({ length: 40 }, (_, i) => ({ text: `NAME${i}${"X".repeat(i % 5)}`, count: 40 - i }));
 
-    it("is as wide as the tree and the shape of a 2560 x 400 picture", () => {
+    it("is as wide as the tree and the shape of a 2560 x 300 picture", () => {
         const banner = buildBannerShape();
         expect(frameOf(banner)).toBe(BANNER_FRAME);
         expect(BANNER_FRAME.w).toBe(WIDTH);
-        expect(BANNER_FRAME.w / BANNER_FRAME.h).toBeCloseTo(2560 / 400, 5);
+        expect(BANNER_FRAME.w / BANNER_FRAME.h).toBeCloseTo(2560 / 300, 5);
         expect(frameOf(buildTree(1))).toEqual({ x: 0, y: 0, w: WIDTH, h: HEIGHT });
         expect(frameOf(null)).toEqual({ x: 0, y: 0, w: WIDTH, h: HEIGHT });
     });
@@ -1282,5 +1310,280 @@ describe("two surnames in one field, and names with a prefix", () => {
 
     it("does not change how first and middle names are split: Mary-Ann is still one name", () => {
         expect(namesOf({ FirstName: "Mary-Ann Jo" }, "first")).toEqual(["MARY-ANN", "JO"]);
+    });
+});
+
+describe("isPrivatePerson", () => {
+    it("knows the stand-in the API gives for a private profile", () => {
+        expect(isPrivatePerson({ Id: 5, Name: "Private-5" })).toBe(true);
+        expect(isPrivatePerson({ Id: 5, Name: "Private" })).toBe(true);
+        expect(isPrivatePerson({ Id: 5, Name: "Smith-5", LastNameAtBirth: "Private" })).toBe(true);
+        expect(isPrivatePerson({ Id: 5, Name: "Smith-5", LastNameAtBirth: "Smith" })).toBe(false);
+        expect(isPrivatePerson({ Id: 5, Name: "Privateer-5" })).toBe(false);
+        expect(isPrivatePerson(null)).toBe(false);
+    });
+});
+
+describe("surname choices: two surnames, and prefixes", () => {
+    it('treats "dit" and "alias" as joining two surnames, not as a surname', () => {
+        expect(splitSurnames("Liard dit Brunelle")).toEqual(["LIARD", "BRUNELLE"]);
+        expect(splitSurnames("Dupuis dite Lapierre")).toEqual(["DUPUIS", "LAPIERRE"]);
+        expect(splitSurnames("Smith alias Jones")).toEqual(["SMITH", "JONES"]);
+    });
+
+    it('with two: "first", counts only the first surname', () => {
+        const first = { two: "first" };
+        expect(splitSurnames("Blanco Chavez", first)).toEqual(["BLANCO"]);
+        expect(splitSurnames("Diego-Smith", first)).toEqual(["DIEGO"]);
+        expect(splitSurnames("Liard dit Brunelle", first)).toEqual(["LIARD"]);
+        expect(splitSurnames("Lubrano dellaVadera", first)).toEqual(["LUBRANO"]);
+        expect(splitSurnames("Scotto d'Ampollonia", first)).toEqual(["SCOTTO"]);
+        expect(splitSurnames("van der Berg Smith", first)).toEqual(["VAN DER BERG"]); // a prefix is not a surname of its own
+        expect(splitSurnames("O'Brien", first)).toEqual(["O'BRIEN"]);
+        expect(splitSurnames("Unknown", first)).toEqual([]);
+    });
+
+    it('with two: "together", counts the whole field as one surname', () => {
+        const together = { two: "together" };
+        expect(splitSurnames("Powys-Lybbe", together)).toEqual(["POWYS-LYBBE"]);
+        expect(splitSurnames("Blanco   Chavez", together)).toEqual(["BLANCO CHAVEZ"]);
+        expect(splitSurnames("Liard dit Brunelle", together)).toEqual(["LIARD DIT BRUNELLE"]);
+        expect(splitSurnames("Unknown", together)).toEqual([]);
+        expect(splitSurnames("", together)).toEqual([]);
+    });
+
+    it('with prefixes: "drop", leaves off the linking words but not O\', Mc, St and the like', () => {
+        const drop = { prefixes: "drop" };
+        expect(splitSurnames("da Silva", drop)).toEqual(["SILVA"]);
+        expect(splitSurnames("van der Berg", drop)).toEqual(["BERG"]);
+        expect(splitSurnames("de la Cruz", drop)).toEqual(["CRUZ"]);
+        expect(splitSurnames("Di Caprio", drop)).toEqual(["CAPRIO"]);
+        expect(splitSurnames("D'Angelo", drop)).toEqual(["ANGELO"]);
+        expect(splitSurnames("dellaVadera", drop)).toEqual(["VADERA"]);
+        expect(splitSurnames("diMartino", drop)).toEqual(["MARTINO"]);
+        expect(splitSurnames("Smith van der Berg", drop)).toEqual(["SMITH", "BERG"]);
+        expect(splitSurnames("Silva e Sousa", drop)).toEqual(["SILVA", "SOUSA"]);
+        // these are part of the name, so they stay
+        expect(splitSurnames("O'Brien", drop)).toEqual(["O'BRIEN"]);
+        expect(splitSurnames("Mc Kay", drop)).toEqual(["MC KAY"]);
+        expect(splitSurnames("McKay", drop)).toEqual(["MCKAY"]);
+        expect(splitSurnames("St John", drop)).toEqual(["ST JOHN"]);
+        expect(splitSurnames("Fitz Gerald", drop)).toEqual(["FITZ GERALD"]);
+        expect(splitSurnames("ben David", drop)).toEqual(["BEN DAVID"]);
+        // with nothing else, a prefix is the surname
+        expect(splitSurnames("Van", drop)).toEqual(["VAN"]);
+    });
+
+    it("keeps prefixes with their names unless asked, and counts the choices together", () => {
+        expect(splitSurnames("da Silva")).toEqual(["DA SILVA"]);
+        expect(splitSurnames("Lubrano dellaVadera", { two: "first", prefixes: "drop" })).toEqual(["LUBRANO"]);
+        expect(splitSurnames("da Silva-Sousa", { two: "first", prefixes: "drop" })).toEqual(["SILVA"]);
+    });
+
+    it("groups a surname with and without its prefix when the prefixes are dropped", () => {
+        const entries = [
+            { person: { Id: 1, LastNameAtBirth: "da Silva" }, bio: true },
+            { person: { Id: 2, LastNameAtBirth: "Silva" }, bio: true },
+            { person: { Id: 3, LastNameAtBirth: "e Silva" }, bio: true }, // "e" only joins, so this is Silva
+        ];
+        expect(groupNames(entries, "surname").map((g) => [g.text, g.count])).toEqual([
+            ["SILVA", 2],
+            ["DA SILVA", 1],
+        ]);
+        expect(groupNames(entries, "surname", { prefixes: "drop" }).map((g) => [g.text, g.count])).toEqual([
+            ["SILVA", 3],
+        ]);
+    });
+});
+
+describe("colours for the leaves and the words", () => {
+    const hueOf = (hex) => {
+        const n = parseInt(hex.slice(1), 16);
+        const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => v / 255);
+        const d = Math.max(r, g, b) - Math.min(r, g, b);
+        if (!d) return -1;
+        const m = Math.max(r, g, b);
+        const h = m === r ? ((g - b) / d) % 6 : m === g ? (b - r) / d + 2 : (r - g) / d + 4;
+        return Math.round((h * 60 + 360) % 360);
+    };
+    afterEach(() => setPalette("spring"));
+
+    it("offers spring greens first, and falls back to them", () => {
+        expect(PALETTES[0].id).toBe("spring");
+        expect(PALETTES.map((p) => p.id)).toEqual(expect.arrayContaining(["autumn", "blue", "grey"]));
+        expect(paletteById("nonsense").id).toBe("spring");
+    });
+
+    it("turns the greens of the leaves and the words to another colour, and back again", () => {
+        const spring = { flat: COLORS.crownFlat, words: [...COLORS.crownWords], trunk: COLORS.trunkFlat };
+        expect(hueOf(COLORS.crownFlat)).toBeGreaterThan(90);
+        expect(hueOf(COLORS.crownFlat)).toBeLessThan(150);
+        setPalette("autumn");
+        expect(hueOf(COLORS.crownFlat)).toBeLessThan(60); // orange, not green
+        COLORS.crownWords.forEach((hex) => expect(hueOf(hex)).toBeLessThan(60));
+        expect(COLORS.trunkFlat).toBe(spring.trunk); // the trunk stays brown
+        setPalette("blue");
+        expect(hueOf(COLORS.crownFlat)).toBeGreaterThan(190);
+        setPalette("spring");
+        expect(COLORS.crownFlat).toBe(spring.flat);
+        expect(COLORS.crownWords).toEqual(spring.words);
+    });
+
+    it("makes the greys grey all through, trunk and leaves", () => {
+        setPalette("grey");
+        [COLORS.crownFlat, COLORS.trunkFlat, ...COLORS.crownWords, ...COLORS.trunkWords].forEach((hex) =>
+            expect(hueOf(hex)).toBe(-1)
+        );
+    });
+
+    it("lights each clump of leaves in the colour chosen", () => {
+        const lobe = { hue: 110, light: 0 };
+        const green = crownColors(lobe).lit;
+        setPalette("blue");
+        expect(hueOf(crownColors(lobe).lit)).not.toBe(hueOf(green));
+        setPalette("grey");
+        expect(hueOf(crownColors(lobe).lit)).toBe(-1);
+    });
+
+    it("colours the words in the chosen palette", () => {
+        setPalette("autumn");
+        const word = colorFor({ text: "SMITH", rank: 2, region: "crown", size: 20, angle: 0, x: 500, y: 300 }, "flat");
+        expect(hueOf(word)).toBeLessThan(60);
+    });
+});
+
+describe("keeping the banner's middle clear for the profile's header", () => {
+    const perUnit = 2560 / BANNER_FRAME.w;
+
+    it("knows how wide the header card is on a screen, from WikiTree's style sheet", () => {
+        expect(profileCardWidth(2560)).toBe(1304);
+        expect(profileCardWidth(1920)).toBe(1304);
+        expect(profileCardWidth(1400)).toBe(1304);
+        expect(profileCardWidth(1366)).toBe(1124);
+        expect(profileCardWidth(1200)).toBe(1124);
+        expect(profileCardWidth(1100)).toBe(944);
+        expect(profileCardWidth(800)).toBe(704);
+        expect(profileCardWidth(400)).toBe(368);
+        expect(BANNER_SCREENS).toEqual([1280, 1366, 1440, 1536, 1920, 2560]);
+        expect(DEFAULT_BANNER_SCREEN).toBe(1920);
+    });
+
+    it("works out the box the header covers, centred on the screen, with 60 pixels of picture above it", () => {
+        const zone = bannerClearZone(1920);
+        // (1,920 - 1,304) / 2 = 308 from the left, less 8 for the border; and the same either side of the middle
+        expect(zone.left * perUnit).toBeCloseTo(300, 3);
+        expect(zone.right * perUnit).toBeCloseTo(1620, 3);
+        expect(zone.top * perUnit).toBeCloseTo(PROFILE_HEADER.top, 3);
+        expect(zone.bottom * perUnit).toBeCloseTo(PROFILE_HEADER.bottom, 3);
+        expect(PROFILE_HEADER.top).toBeLessThan(60); // the header starts 60 pixels down
+        expect(zone.bottom).toBeLessThan(BANNER_FRAME.h); // and there is a strip below it
+        expect(bannerClearZone().left).toBe(zone.left); // 1,920 is the usual screen
+        // a wider screen puts the header further right; a narrower one further left, and (below 1,400) the card is narrower
+        expect(bannerClearZone(2560).left).toBeGreaterThan(zone.left);
+        expect(bannerClearZone(1440).left).toBeLessThan(zone.left);
+        const narrow = bannerClearZone(1280);
+        expect((narrow.right - narrow.left) * perUnit).toBeCloseTo(1124 + 16, 3);
+        expect(narrow.left * perUnit).toBeCloseTo((1280 - 1124) / 2 - 8, 3);
+        expect(bannerClearZone(200).left).toBe(0); // never before the left of the picture
+    });
+
+    it("leaves the cells of the box empty, and the strips above and below it and the band either side of it full", () => {
+        const zone = bannerClearZone(1920);
+        const { masks } = buildBannerShape({ clear: zone });
+        const at = (x, y) => masks.crown[Math.floor(y / CELL) * masks.cols + Math.floor(x / CELL)];
+        const middleY = (zone.top + zone.bottom) / 2;
+        const middleX = (zone.left + zone.right) / 2;
+        expect(at(middleX, middleY)).toBe(0);
+        expect(at(zone.left + CELL, zone.top + CELL)).toBe(0);
+        expect(at(zone.right - CELL, zone.bottom - CELL)).toBe(0);
+        expect(at(middleX, zone.top - 2 * CELL)).toBe(1); // the strip above
+        expect(at(middleX, zone.bottom + 2 * CELL)).toBe(1); // the strip below
+        expect(at(zone.left - 2 * CELL, middleY)).toBe(1); // the band to the left of the card
+        expect(at(zone.right + 2 * CELL, middleY)).toBe(1); // and to the right
+        // the picture is cropped at the right edge of a 1,920 screen, so nothing is put beyond it
+        expect(zone.visible * perUnit).toBeCloseTo(1920, 3);
+        expect(at(zone.visible - 2 * CELL, zone.top - 2 * CELL)).toBe(1);
+        expect(at(zone.visible + 2 * CELL, zone.top - 2 * CELL)).toBe(0);
+        expect(buildBannerShape({ clear: bannerClearZone(2560) }).masks.crown[0]).toBe(1);
+        expect(buildBannerShape({}).masks.crown.every((cell) => cell === 1)).toBe(true);
+        expect(buildBannerShape({ clear: zone }).clear).toEqual(zone);
+    });
+
+    it("keeps every word out of the box, using the strips and the sides", () => {
+        const zone = bannerClearZone(1920);
+        const { masks } = buildBannerShape({ clear: zone });
+        const words = Array.from({ length: 60 }, (_, i) => ({ text: `NAME${i}${"X".repeat(i % 4)}`, count: 60 - i }));
+        const items = layoutWords({
+            words,
+            measure,
+            random: seededRandom(4),
+            masks,
+            look: "flat",
+            fonts: BANNER_FONTS,
+        });
+        expect(items.length).toBeGreaterThan(30);
+        items.forEach((item) =>
+            wordCells(item).forEach(([col, row]) => {
+                const x = col * CELL;
+                const y = row * CELL;
+                const inBox =
+                    x >= zone.left + CELL && x < zone.right - CELL && y >= zone.top + CELL && y < zone.bottom - CELL;
+                expect(inBox).toBe(false);
+            })
+        );
+        expect(items.some((i) => i.y < zone.top)).toBe(true); // the strip above
+        expect(items.some((i) => i.y > zone.bottom)).toBe(true); // the strip below
+        expect(items.some((i) => i.y > zone.top && i.y < zone.bottom && i.x < zone.left)).toBe(true); // beside the card
+        expect(Math.max(...items.map((i) => i.x))).toBeLessThan(zone.visible); // none where the picture is cropped
+    });
+});
+
+describe("the version", () => {
+    it("is a version number, and is the one at the top of the list of changes", () => {
+        expect(VERSION).toMatch(/^\d+\.\d+\.\d+$/);
+        const changelog = require("fs").readFileSync(
+            require("path").join(__dirname, "../../views/nameCloud/CHANGELOG.md"),
+            "utf8"
+        );
+        const first = changelog.match(/^## (\d+\.\d+\.\d+)/m);
+        expect(first && first[1]).toBe(VERSION);
+    });
+});
+
+describe("autumn, gold and blossom are bright, not brown", () => {
+    afterEach(() => setPalette("spring"));
+    const hsl = (hex) => {
+        const n = parseInt(hex.slice(1), 16);
+        const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => v / 255);
+        const max = Math.max(r, g, b);
+        const min = Math.min(r, g, b);
+        const l = (max + min) / 2;
+        const d = max - min;
+        const s = d ? d / (1 - Math.abs(2 * l - 1)) : 0;
+        return { s: s * 100, l: l * 100 };
+    };
+
+    it("keeps the words light and vivid enough that orange and gold do not turn brown", () => {
+        ["autumn", "gold", "blossom"].forEach((id) => {
+            setPalette(id);
+            [...COLORS.crownWords, ...COLORS.crownWordsOutlined].forEach((hex) => {
+                expect(hsl(hex).l).toBeGreaterThanOrEqual(34);
+                expect(hsl(hex).s).toBeGreaterThan(40);
+            });
+        });
+    });
+
+    it("gives the words of autumn several colours, from red through orange to gold", () => {
+        setPalette("autumn");
+        const hues = new Set(COLORS.crownWords.map((hex) => hex));
+        expect(hues.size).toBe(COLORS.crownWords.length);
+    });
+
+    it("puts back the usual colours exactly", () => {
+        const spring = JSON.parse(JSON.stringify(COLORS));
+        setPalette("autumn");
+        expect(COLORS.crownWords).not.toEqual(spring.crownWords);
+        setPalette("spring");
+        expect(COLORS).toEqual(spring);
     });
 });

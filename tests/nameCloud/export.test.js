@@ -7,10 +7,12 @@ import {
     SIZES,
     buildPdf,
     exportFileName,
+    fitsPdfText,
     formatById,
     imageHeight,
     pdfText,
     sizeLabel,
+    textLineImage,
     widthFor,
 } from "../../views/nameCloud/name_cloud_export.js";
 
@@ -59,6 +61,61 @@ describe("pdfText", () => {
     });
 });
 
+describe("fitsPdfText", () => {
+    it("is true for Latin-1 text and false for other alphabets", () => {
+        expect(fitsPdfText("Zoë Müller (1850)")).toBe(true);
+        expect(fitsPdfText("two\nlines")).toBe(true);
+        expect(fitsPdfText("Łukasz")).toBe(false);
+        expect(fitsPdfText("李 Smith")).toBe(false);
+        expect(fitsPdfText("Иванов")).toBe(false);
+    });
+});
+
+describe("textLineImage", () => {
+    const withCanvas = (blob) => {
+        const g = {
+            font: "",
+            fillStyle: "",
+            textBaseline: "",
+            measureText: jest.fn(() => ({ width: 800 })),
+            fillRect: jest.fn(),
+            fillText: jest.fn(),
+        };
+        const canvas = {
+            width: 0,
+            height: 0,
+            getContext: () => g,
+            toBlob: (done) => done(blob),
+        };
+        global.document = { createElement: () => canvas };
+        return { g, canvas };
+    };
+    afterEach(() => delete global.document);
+
+    it("draws the line on a canvas and returns the JPEG with its size on the page", async () => {
+        const blob = new Blob([Uint8Array.from([0xff, 0xd8, 1, 2, 0xff, 0xd9])]);
+        const { g } = withCanvas(blob);
+        const line = await textLineImage("李 Smith", { points: 20, bold: true, maxPoints: 1000 });
+        expect(g.fillText).toHaveBeenCalledWith("李 Smith", 2, 80);
+        expect(Array.from(line.jpeg)).toEqual([0xff, 0xd8, 1, 2, 0xff, 0xd9]);
+        expect(line.pixelWidth).toBe(804);
+        expect(line.width).toBe(201);
+        expect(line.height).toBe(26);
+    });
+
+    it("makes the line smaller when it would be wider than the page allows", async () => {
+        const { g } = withCanvas(new Blob([Uint8Array.from([0xff, 0xd8, 0xff, 0xd9])]));
+        const line = await textLineImage("a very long title", { points: 20, maxPoints: 100 });
+        expect(line.width).toBeLessThanOrEqual(101);
+        expect(g.font).toContain("px");
+    });
+
+    it("is null when the browser cannot make a picture", async () => {
+        withCanvas(null);
+        expect(await textLineImage("x", { points: 10, maxPoints: 100 })).toBeNull();
+    });
+});
+
 describe("buildPdf", () => {
     const jpeg = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5, 0xff, 0xd9]);
     const make = (extra = {}) =>
@@ -95,6 +152,32 @@ describe("buildPdf", () => {
         entries.forEach((offset, i) =>
             expect(t.slice(offset, offset + `${i + 1} 0 obj`.length)).toBe(`${i + 1} 0 obj`)
         );
+    });
+
+    it("puts a title or note that needs other alphabets in as a picture of the line", () => {
+        const line = {
+            jpeg: Uint8Array.from([0xff, 0xd8, 9, 9, 9, 0xff, 0xd9]),
+            pixelWidth: 400,
+            pixelHeight: 80,
+            width: 100,
+            height: 20,
+        };
+        const t = text(make({ title: "李 Smith", titleImage: line }));
+        expect(t).toContain("/Im1 8 0 R");
+        expect(t).not.toContain("/Im2");
+        expect(t).toContain("/Im1 Do");
+        expect(t).not.toContain("BT /F1 ");
+        expect(t).toContain("/Width 400 /Height 80");
+        const both = text(make({ titleImage: line, captionImage: line }));
+        expect(both).toContain("/Im1 8 0 R /Im2 9 0 R");
+        expect(both).toContain("/Count 1");
+        const startxref = parseInt(both.match(/startxref\n(\d+)/)[1], 10);
+        const entries = [...both.slice(startxref).matchAll(/^(\d{10}) 00000 n $/gm)].map((m) => parseInt(m[1], 10));
+        expect(entries).toHaveLength(9);
+        entries.forEach((offset, i) =>
+            expect(both.slice(offset, offset + `${i + 1} 0 obj`.length)).toBe(`${i + 1} 0 obj`)
+        );
+        expect(text(make({ captionImage: line }))).toContain("/Im2 8 0 R");
     });
 
     it("declares a stream length that matches the picture's bytes", () => {

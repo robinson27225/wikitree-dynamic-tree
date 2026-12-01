@@ -43,6 +43,87 @@ beforeEach(() => {
 const summary = (result) =>
     Object.fromEntries(result.entries.map((e) => [e.person.Id, e.bio && e.adopt ? "both" : e.bio ? "bio" : "adopt"]));
 
+describe("profiles that could not be read", () => {
+    it("counts the parents the API did not give, as hidden", async () => {
+        const all = global.mockGetPeople;
+        global.mockGetPeople = jest.fn((app, keys, fields, options) =>
+            all(
+                app,
+                [].concat(keys).filter((k) => ![8, 9].includes(Number(k))),
+                fields,
+                options
+            )
+        );
+        const result = await fetchAncestors("X-1", 3);
+        expect(result.hidden).toBe(2);
+        expect(result.entries.map((e) => e.person.Id)).not.toContain(8);
+    });
+
+    it("counts a private stand-in as hidden, and nobody when all can be read", async () => {
+        expect((await fetchAncestors("X-1", 3)).hidden).toBe(0);
+        TREE[6] = { Id: 6, Name: "Private-6", LastNameAtBirth: "Private" };
+        try {
+            expect((await fetchAncestors("X-1", 3)).hidden).toBe(1);
+        } finally {
+            TREE[6] = person(6);
+        }
+    });
+});
+
+describe("one side of the family", () => {
+    it("follows only the father's side, or only the mother's, from the person", async () => {
+        const ids = async (side) => Object.keys(summary(await fetchAncestors("X-1", 3, () => {}, side))).sort();
+        // 1 was adopted by 2 and 3; 1's birth parents are 4 (the father) and 5 (the mother); 4's parents are 6 and 7; 2's are 8 and 9
+        expect(await ids("father")).toEqual(["1", "2", "4", "6", "7", "8", "9"]);
+        expect(await ids("mother")).toEqual(["1", "3", "5"]);
+        expect((await ids("both")).length).toBe(9);
+    });
+
+    it("asks for one side by name from fetchScope", async () => {
+        const result = await fetchScope("ancestors", "X-1", 3, () => {}, { side: "mother" });
+        expect(result.entries.map((e) => e.person.Id).sort()).toEqual([1, 3, 5]);
+    });
+});
+
+describe("progress and several requests at once", () => {
+    it("tells which generation is being read, of how many", async () => {
+        const seen = [];
+        await fetchAncestors("X-1", 3, (count, generation, generations) => seen.push([generation, generations]));
+        expect(seen[0]).toEqual([1, 3]);
+        expect(seen.map((s) => s[0])).toEqual([1, 2, 3]);
+    });
+
+    it("asks for a long list in batches, a few at a time", async () => {
+        let inFlight = 0;
+        let most = 0;
+        let calls = 0;
+        global.mockGetPeople = jest.fn(async (app, keys) => {
+            calls++;
+            inFlight++;
+            most = Math.max(most, inFlight);
+            await new Promise((resolve) => setTimeout(resolve, 5));
+            inFlight--;
+            const people = {};
+            [].concat(keys).forEach((k) => (people[k] = { Id: Number(k), Name: `X-${k}`, LastNameAtBirth: `N${k}` }));
+            return ["", {}, people];
+        });
+        global.fetch = jest.fn(() =>
+            Promise.resolve({
+                ok: true,
+                json: () =>
+                    Promise.resolve({
+                        response: { found: 700, profiles: Array.from({ length: 700 }, (_, i) => i + 1) },
+                    }),
+            })
+        );
+        const result = await fetchGroup("Surname=X");
+        expect(result.entries).toHaveLength(700);
+        expect(calls).toBe(4); // 700 at 200 a request
+        expect(most).toBeGreaterThan(1);
+        expect(most).toBeLessThanOrEqual(3);
+    });
+});
+
 describe("fetchAncestors", () => {
     it("follows birth parents and adoptive parents, marking each person by how they are connected", async () => {
         expect(summary(await fetchAncestors("X-1", 3))).toEqual({
@@ -77,7 +158,7 @@ describe("fetchAncestors", () => {
         const progress = jest.fn();
         await fetchAncestors("X-1", 1, progress);
         expect(progress).toHaveBeenCalled();
-        expect(await fetchAncestors("X-404", 3)).toEqual({ entries: [] });
+        expect(await fetchAncestors("X-404", 3)).toEqual({ entries: [], hidden: 0 });
     });
 
     it("marks a person reached both ways as both", async () => {

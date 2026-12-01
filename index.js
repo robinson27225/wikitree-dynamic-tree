@@ -16,7 +16,7 @@ window.addEventListener("DOMContentLoaded", (event) => {
     if (/[#&]view=surnametree(?=&|$)/.test(location.hash)) {
         history.replaceState(null, "", location.hash.replace(/([#&]view=)surnametree(?=&|$)/, "$1namecloud"));
     }
-    if (WikiTreeAPI.cookie("viewTreeId") === "surnametree")
+    if (typeof WikiTreeAPI.cookie === "function" && WikiTreeAPI.cookie("viewTreeId") === "surnametree")
         WikiTreeAPI.cookie("viewTreeId", "namecloud", { path: "/" });
 
     const loginManager = new LoginManager(

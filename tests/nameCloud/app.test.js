@@ -409,6 +409,37 @@ describe("Name Cloud", () => {
                 .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
             expect(document.getElementById("ncloudList").hidden).toBe(false);
         });
+
+        it("moves focus into the list when it opens from the keyboard, and back to the name on Escape", async () => {
+            await open();
+            const word = document.querySelector('[data-surname="CAVE"][tabindex="0"]');
+            word.focus();
+            word.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+            const list = document.getElementById("ncloudList");
+            expect(document.activeElement).toBe(list);
+            document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+            expect(list.hidden).toBe(true);
+            expect(document.activeElement).toBe(word);
+        });
+
+        it("does not move focus when the list is opened with a click", async () => {
+            await open();
+            await click('[data-surname="CAVE"] rect');
+            expect(document.activeElement).not.toBe(document.getElementById("ncloudList"));
+        });
+
+        it("shows the name's note and highlight when a name takes focus, and hides them when it leaves", async () => {
+            await open();
+            const word = document.querySelector('[data-surname="CAVE"][tabindex="0"]');
+            word.focus();
+            const tip = document.querySelector(".ncloud-tip");
+            expect(tip.style.opacity).toBe("1");
+            expect(tip.querySelector("b").textContent).toBe("CAVE");
+            expect(document.querySelector('[data-surname="CAVE"].is-hot')).not.toBeNull();
+            word.blur();
+            expect(tip.style.opacity).toBe("0");
+            expect(document.querySelector(".is-hot")).toBeNull();
+        });
     });
 
     describe("first names and middle names", () => {
@@ -617,6 +648,16 @@ describe("Name Cloud", () => {
             expect(document.getElementById("ncloudListName").textContent).toBe(surname);
         });
 
+        it("gives focus back to the button that opened the popup when it closes", async () => {
+            await smallShape();
+            const button = document.querySelector(".ncloud-linkbutton");
+            button.focus();
+            await click(".ncloud-linkbutton");
+            expect(document.activeElement).toBe(document.getElementById("ncloudUnseenClose"));
+            document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+            expect(document.activeElement).toBe(button);
+        });
+
         it("has no list when every name fits", async () => {
             await open();
             expect(document.querySelector(".ncloud-linkbutton")).toBeNull();
@@ -681,10 +722,10 @@ describe("Name Cloud", () => {
             await change("#ncloudShapeKind", "banner");
             expect(document.getElementById("ncloudSize").value).toBe("large"); // wide enough for most screens
             expect(document.querySelector('#ncloudSize option[value="large"]').textContent).toMatch(
-                /2,560 × 400 pixels/
+                /2,560 × 300 pixels/
             );
             expect(document.querySelector('#ncloudSize option[value="small"]').textContent).toMatch(
-                /1,280 × 200 pixels/
+                /1,280 × 150 pixels/
             );
             await change("#ncloudShapeKind", "tree");
             expect(document.getElementById("ncloudSize").value).toBe("small");
@@ -701,7 +742,7 @@ describe("Name Cloud", () => {
             expect(global.mockBlobs.length).toBeGreaterThan(0);
             const saved = global.mockBlobs[global.mockBlobs.length - 1];
             expect(saved.width).toBe(2560);
-            expect(saved.height).toBe(400);
+            expect(saved.height).toBe(300);
         });
     });
 
@@ -744,6 +785,457 @@ describe("Name Cloud", () => {
             const once = words().length;
             await change("#ncloudFill", true);
             expect(words().length).toBeGreaterThanOrEqual(once);
+        });
+    });
+
+    describe("more choices: two surnames, prefixes, and a name to feature", () => {
+        const optionsPanel = () => document.getElementById("ncloudOptionsPanel");
+
+        it("opens and closes a panel of more choices", async () => {
+            await open();
+            expect(optionsPanel().hidden).toBe(true);
+            await click("#ncloudOptions");
+            expect(optionsPanel().hidden).toBe(false);
+            expect(document.getElementById("ncloudOptions").getAttribute("aria-expanded")).toBe("true");
+            await click("#ncloudOptions");
+            expect(optionsPanel().hidden).toBe(true);
+        });
+
+        it("counts two surnames in a field on their own, only the first, or together, as asked", async () => {
+            await loadFeature();
+            global.mockTree[3].LastNameAtBirth = "Zed-Yak";
+            await openView();
+            expect(distinctWords()).toEqual(expect.arrayContaining(["ZED", "YAK"]));
+            await change("#ncloudTwo", "first");
+            expect(distinctWords()).toContain("ZED");
+            expect(distinctWords()).not.toContain("YAK");
+            await change("#ncloudTwo", "together");
+            expect(distinctWords()).toContain("ZED-YAK");
+            await change("#ncloudTwo", "both");
+            expect(distinctWords()).toEqual(expect.arrayContaining(["ZED", "YAK"]));
+        });
+
+        it("keeps a prefix with its name, or leaves it off", async () => {
+            await loadFeature();
+            global.mockTree[5].LastNameAtBirth = "van Dunn";
+            await openView();
+            expect(distinctWords()).toContain("VAN DUNN");
+            await change("#ncloudPrefixes", "drop");
+            expect(distinctWords()).not.toContain("VAN DUNN");
+            expect(distinctWords()).toContain("DUNN");
+        });
+
+        it("starts on the choices in the options, and shows the surname choices only for surnames", async () => {
+            global.mockOptions = { ...START, twosurnames: "first", prefixes: "drop", feature: "Moss" };
+            await open();
+            expect(document.getElementById("ncloudTwo").value).toBe("first");
+            expect(document.getElementById("ncloudPrefixes").value).toBe("drop");
+            expect(document.getElementById("ncloudFeature").value).toBe("Moss");
+            expect(document.getElementById("ncloudNameRow").hidden).toBe(false);
+            await change("#ncloudKind", "first");
+            expect(document.getElementById("ncloudNameRow").hidden).toBe(true);
+            await change("#ncloudKind", "surname");
+            expect(document.getElementById("ncloudNameRow").hidden).toBe(false);
+        });
+
+        it("makes a featured name the biggest and puts it first, with its true count", async () => {
+            await open();
+            const sizeOf = (name) =>
+                Number(
+                    [...document.querySelectorAll(".ncloud-word")]
+                        .find((g) => g.dataset.surname === name)
+                        .querySelector("text")
+                        .getAttribute("font-size")
+                );
+            expect(words()[0]).not.toBe("MOSS"); // Moss is a rare name here
+            await change("#ncloudFeature", "moss"); // whatever the case
+            expect(words()[0]).toBe("MOSS");
+            const biggest = Math.max(...distinctWords().map(sizeOf));
+            expect(sizeOf("MOSS")).toBe(biggest);
+            const group = [...document.querySelectorAll(".ncloud-word")].find((g) => g.dataset.surname === "MOSS");
+            expect(group.getAttribute("aria-label")).toMatch(/^MOSS, 1 profile$/);
+            await change("#ncloudFeature", "");
+            expect(words()[0]).not.toBe("MOSS");
+        });
+
+        it("says when the name to feature is not there", async () => {
+            await open();
+            await change("#ncloudFeature", "Nobody");
+            expect(status()).toMatch(/"Nobody" is not one of these surnames\./);
+            expect(distinctWords().length).toBeGreaterThan(3);
+        });
+
+        it("offers the names in the cloud to choose from", async () => {
+            await open();
+            const offered = [...document.querySelectorAll("#ncloudNames option")].map((o) => o.value);
+            expect(offered).toEqual(expect.arrayContaining(["CAVE", "MOSS", "ROBINSON"]));
+        });
+    });
+
+    describe("one side of the family", () => {
+        it("shows the paternal side or the maternal side, for ancestors only", async () => {
+            await open();
+            expect(document.getElementById("ncloudSideLabel").hidden).toBe(false);
+            expect(document.getElementById("ncloudSide").value).toBe("both");
+            expect(distinctWords()).toEqual(["CAVE", "DUNN", "GANT", "HALE", "MOSS", "ROBINSON"]);
+            await change("#ncloudSide", "father");
+            expect(distinctWords()).toEqual(["CAVE", "GANT", "MOSS", "ROBINSON"]);
+            expect(status()).toMatch(/\(Ancestors, 6 generations, paternal side, biological and adoptive\)/);
+            await change("#ncloudSide", "mother");
+            expect(distinctWords()).toEqual(["DUNN", "HALE", "ROBINSON"]);
+            expect(status()).toMatch(/maternal side/);
+            await change("#ncloudSide", "both");
+            expect(distinctWords()).toEqual(["CAVE", "DUNN", "GANT", "HALE", "MOSS", "ROBINSON"]);
+            await change("#ncloudScope", "cc7");
+            expect(document.getElementById("ncloudSideLabel").hidden).toBe(true);
+        });
+
+        it("is labelled paternal and maternal, and takes those words in the address too", async () => {
+            await open();
+            const labels = [...document.querySelectorAll("#ncloudSide option")].map((o) => o.textContent);
+            expect(labels).toEqual(["Both sides", "Paternal side (father's)", "Maternal side (mother's)"]);
+            global.mockOptions = { ...START, side: "Maternal" };
+            await open();
+            expect(document.getElementById("ncloudSide").value).toBe("mother");
+            expect(distinctWords()).toEqual(["DUNN", "HALE", "ROBINSON"]);
+            global.mockOptions = { ...START, side: "paternal" };
+            await open();
+            expect(document.getElementById("ncloudSide").value).toBe("father");
+            global.mockOptions = { ...START, side: "nonsense" };
+            await open();
+            expect(document.getElementById("ncloudSide").value).toBe("both");
+        });
+
+        it("does not ask again for a side it has already read", async () => {
+            await open();
+            await change("#ncloudSide", "father");
+            const calls = global.mockGetPeople.mock.calls.length;
+            await change("#ncloudSide", "both");
+            await change("#ncloudSide", "father");
+            expect(global.mockGetPeople.mock.calls.length).toBe(calls + 0);
+        });
+
+        it("starts on the side in the options, and says when that parent is not recorded", async () => {
+            await loadFeature();
+            delete global.mockTree[1].BioFather;
+            delete global.mockTree[1].Father;
+            global.mockOptions = { ...START, side: "father" };
+            await openView();
+            expect(document.getElementById("ncloudSide").value).toBe("father");
+            expect(status()).toMatch(/No father is recorded for this person, so only they are shown\./);
+        });
+    });
+
+    describe("what is kept, and what a saved file is called", () => {
+        const saveClicks = () => {
+            const saved = [];
+            const original = HTMLAnchorElement.prototype.click;
+            HTMLAnchorElement.prototype.click = function () {
+                saved.push(this.download);
+            };
+            return { saved, restore: () => (HTMLAnchorElement.prototype.click = original) };
+        };
+
+        it("keeps only the newest few readings, so a big CC7 does not stay in memory", async () => {
+            await open(); // 6 generations
+            const calls = () => global.mockGetPeople.mock.calls.length;
+            for (let i = 0; i < 4; i++) await click("#ncloudFewer"); // 5, 4, 3 and 2 generations
+            const afterFour = calls();
+            for (let i = 0; i < 3; i++) await click("#ncloudMore"); // 3, 4 and 5: all still kept
+            expect(calls()).toBe(afterFour);
+            await click("#ncloudMore"); // 6 was the oldest, and was let go
+            expect(calls()).toBeGreaterThan(afterFour);
+        });
+
+        it("names the PDF and the files for a category or search, not for the person in the box", async () => {
+            global.fetch = jest.fn(() =>
+                Promise.resolve({
+                    ok: true,
+                    json: () =>
+                        Promise.resolve({
+                            response: {
+                                found: 3,
+                                profiles: Object.values(global.mockTree)
+                                    .map((p) => p.Id)
+                                    .slice(0, 3),
+                            },
+                        }),
+                })
+            );
+            global.mockOptions = { ...START, scope: "category", query: "Mayflower Passengers" };
+            await open();
+            const { saved, restore } = saveClicks();
+            await click("#ncloudSaveAs");
+            await click("#ncloudSaveGo");
+            await click("#ncloudSaveAs");
+            await change('input[name="ncloudFormat"][value="pdf"]', true);
+            await click("#ncloudSaveGo");
+            await settle();
+            restore();
+            expect(saved).toEqual([
+                "surname-cloud-Mayflower-Passengers-800px.png",
+                "surname-cloud-Mayflower-Passengers.pdf",
+            ]);
+            expect(global.mockPdfs[0]).toContain("Surname Cloud for Mayflower Passengers");
+            expect(global.mockPdfs[0]).not.toContain("this person");
+        });
+    });
+
+    describe("who is logged in, as the Tree Apps page knows it", () => {
+        afterEach(() => delete window.wtViewRegistry);
+
+        it("uses the page's own login when there is one", async () => {
+            window.wtViewRegistry = { session: { lm: { user: { name: "Clarke-11007", isLoggedIn: () => true } } } };
+            await open();
+            expect(document.querySelector(".ncloud-login-state").textContent).toBe("Logged in as Clarke-11007");
+        });
+
+        it("says logged out when the page's login says so, and there is no cookie", async () => {
+            window.wtViewRegistry = { session: { lm: { user: { name: null, isLoggedIn: () => false } } } };
+            await open();
+            expect(document.querySelector(".ncloud-login-state").textContent).toBe("Logged out");
+        });
+    });
+
+    describe("the version", () => {
+        it("is shown under the picture, linked to the list of changes", async () => {
+            await open();
+            const link = document.querySelector("#ncloudVersion a");
+            expect(link.textContent).toBe("Name Cloud 1.0.0");
+            expect(link.href).toMatch(/views\/nameCloud\/CHANGELOG\.md$/);
+        });
+    });
+
+    describe("progress while reading", () => {
+        it("says which generation is being read", async () => {
+            let release;
+            const gate = new Promise((resolve) => (release = resolve));
+            await loadFeature();
+            const all = global.mockGetPeople;
+            let calls = 0;
+            global.mockGetPeople = jest.fn(async (...args) => {
+                if (++calls > 1) await gate; // the person is read at once; their parents wait
+                return all(...args);
+            });
+            mounted = global.mountApp(document.querySelector("#view-container"), "1", START);
+            await settle();
+            expect(status()).toMatch(/Reading generation 1 of 6: 1 profile read so far/);
+            release();
+            await settle();
+            expect(status()).toMatch(/surnames from 8 people/);
+        });
+    });
+
+    describe("keeping the banner's middle clear", () => {
+        const guide = () => document.querySelector(".ncloud-clear-guide");
+        const num = (name) => Number(guide().getAttribute(name));
+        const view = () => document.getElementById("ncloudSvg").getAttribute("viewBox").split(" ").map(Number);
+
+        it("shows a box where the header will be, and keeps the names out of it", async () => {
+            await open();
+            await change("#ncloudShapeKind", "banner");
+            expect(guide()).toBeNull();
+            expect(document.getElementById("ncloudBannerScreenLabel").hidden).toBe(true);
+            await change("#ncloudBannerClear", true);
+            expect(document.getElementById("ncloudBannerScreenLabel").hidden).toBe(false);
+            const [, , width, height] = view();
+            // in the middle of the picture, with a strip above and below it and room at each side
+            expect(num("x")).toBeGreaterThan(50);
+            expect(num("x") + num("width")).toBeLessThan(width - 50);
+            expect(num("y")).toBeGreaterThan(10);
+            expect(num("y") + num("height")).toBeLessThan(height - 10);
+            expect(words().length).toBeGreaterThan(3);
+            document.querySelectorAll(".ncloud-word").forEach((g) => {
+                const [, x, y] = g
+                    .getAttribute("transform")
+                    .match(/translate\(([-\d.]+) ([-\d.]+)\)/)
+                    .map(Number);
+                const inBox =
+                    x > num("x") && x < num("x") + num("width") && y > num("y") && y < num("y") + num("height");
+                expect(inBox).toBe(false); // the middle of a word is never in the box
+            });
+            await change("#ncloudBannerClear", false);
+            expect(guide()).toBeNull();
+        });
+
+        it("moves the box for the width of the screen", async () => {
+            await open();
+            await change("#ncloudShapeKind", "banner");
+            await change("#ncloudBannerClear", true);
+            expect(document.getElementById("ncloudBannerScreen").value).toBe("1920");
+            const usual = num("x");
+            await change("#ncloudBannerScreen", "2560");
+            expect(num("x")).toBeGreaterThan(usual);
+            await change("#ncloudBannerScreen", "1280");
+            expect(num("x")).toBeLessThan(usual);
+        });
+
+        it("starts on the choices in the options, and leaves the box out of saved pictures", async () => {
+            global.mockOptions = { ...START, bannerclear: true, bannerscreen: "1536" };
+            await open();
+            await change("#ncloudShapeKind", "banner");
+            expect(document.getElementById("ncloudBannerClear").checked).toBe(true);
+            expect(document.getElementById("ncloudBannerScreen").value).toBe("1536");
+            expect(guide()).not.toBeNull();
+            await click("#ncloudSaveAs");
+            await click("#ncloudSaveGo");
+            await settle();
+            const saved = global.mockBlobs[global.mockBlobs.length - 1];
+            expect(saved.width).toBe(2560);
+            expect(saved.height).toBe(300);
+        });
+    });
+
+    describe("font, colours and the trunk", () => {
+        const hue = (hex) => {
+            const n = parseInt(hex.slice(1), 16);
+            const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => v / 255);
+            const d = Math.max(r, g, b) - Math.min(r, g, b);
+            if (!d) return -1;
+            const m = Math.max(r, g, b);
+            const h = m === r ? ((g - b) / d) % 6 : m === g ? (b - r) / d + 2 : (r - g) / d + 4;
+            return Math.round((h * 60 + 360) % 360);
+        };
+        const wordFills = () => [...document.querySelectorAll(".ncloud-word text")].map((t) => t.getAttribute("fill"));
+        afterEach(async () => {
+            // leave the choices as they were for the next test
+            if (document.getElementById("ncloudFont")) {
+                await change("#ncloudFont", "tall");
+                await change("#ncloudPalette", "spring");
+            }
+        });
+
+        it("offers the fonts, and draws the words in the one chosen", async () => {
+            await open();
+            const offered = [...document.querySelectorAll("#ncloudFont option")].map((o) => o.value);
+            expect(offered).toEqual(["tall", "clean", "classic", "script", "typewriter"]);
+            const svg = document.getElementById("ncloudSvg");
+            expect(svg.getAttribute("font-family")).toMatch(/Condensed/);
+            await change("#ncloudFont", "classic");
+            expect(svg.getAttribute("font-family")).toMatch(/Georgia/);
+            expect(words()).toContain("ROBINSON");
+            await change("#ncloudFont", "script");
+            expect(svg.getAttribute("font-family")).toMatch(/cursive/);
+            // handwriting has a capital only at the start; the name under the pointer and in the list is as it was
+            expect(document.querySelector(".ncloud-word text").textContent).toMatch(/^[A-Z][a-z]+$/);
+            expect(words()).toContain("ROBINSON");
+        });
+
+        it("saves the picture in the font chosen", async () => {
+            await open();
+            await change("#ncloudFont", "classic");
+            await click("#ncloudSaveAs");
+            await click("#ncloudSaveGo");
+            await settle();
+            expect(global.mockBlobs.length).toBeGreaterThan(0);
+        });
+
+        it("colours the leaves and the words in the palette chosen, and back to the greens", async () => {
+            await open();
+            const stop = () =>
+                document.querySelector('radialGradient[id^="ncloudLeaf"] stop').getAttribute("stop-color");
+            const green = stop();
+            expect(hue(green)).toBeGreaterThan(80);
+            await change("#ncloudPalette", "autumn");
+            expect(hue(stop())).toBeLessThan(60);
+            wordFills()
+                .filter((f) => hue(f) !== -1)
+                .slice(0, 1)
+                .forEach((f) => expect(f).toMatch(/^#/));
+            await change("#ncloudPalette", "blue");
+            expect(hue(stop())).toBeGreaterThan(180);
+            await change("#ncloudPalette", "spring");
+            expect(stop()).toBe(green);
+        });
+
+        it("keeps the words off the trunk when asked", async () => {
+            await open();
+            const brown = () => wordFills().filter((f) => hue(f) >= 15 && hue(f) <= 45).length;
+            expect(brown()).toBeGreaterThan(0); // some names are on the trunk
+            await change("#ncloudTrunk", false);
+            expect(brown()).toBe(0);
+            expect(words().length).toBeGreaterThan(3);
+            await change("#ncloudTrunk", true);
+            expect(brown()).toBeGreaterThan(0);
+        });
+
+        it("starts on the choices in the options, and shows the oak's choices only for an oak", async () => {
+            global.mockOptions = { ...START, font: "classic", colours: "blue", trunk: false };
+            await open();
+            expect(document.getElementById("ncloudFont").value).toBe("classic");
+            expect(document.getElementById("ncloudPalette").value).toBe("blue");
+            expect(document.getElementById("ncloudTrunk").checked).toBe(false);
+            expect(document.getElementById("ncloudTrunkLabel").hidden).toBe(false);
+            await change("#ncloudShapeKind", "banner");
+            expect(document.getElementById("ncloudTrunkLabel").hidden).toBe(true);
+            expect(document.getElementById("ncloudPaletteLabel").hidden).toBe(false);
+            await change("#ncloudShapeKind", "wikitree-heart");
+            expect(document.getElementById("ncloudPaletteLabel").hidden).toBe(true);
+        });
+    });
+
+    describe("the Apps login", () => {
+        afterEach(() => {
+            delete global.WikiTreeAPI.cookie;
+            jest.restoreAllMocks();
+        });
+
+        it("shows that you are logged out, with a button to log in", async () => {
+            await open();
+            expect(document.querySelector(".ncloud-login-state").textContent).toBe("Logged out");
+            const button = document.querySelector(".ncloud-login-button");
+            expect(button.textContent).toMatch(/Apps/);
+            expect(button.title).toMatch(/private profiles/);
+        });
+
+        it("goes to WikiTree to log in, and comes back to this page", async () => {
+            const submit = jest.spyOn(HTMLFormElement.prototype, "submit").mockImplementation(function () {
+                global.mockSubmitted = {
+                    method: this.method,
+                    action: this.action,
+                    fields: Object.fromEntries([...this.querySelectorAll("input")].map((i) => [i.name, i.value])),
+                };
+            });
+            await open();
+            await click(".ncloud-login-button");
+            expect(submit).toHaveBeenCalledTimes(1);
+            expect(global.mockSubmitted.method).toBe("post");
+            expect(global.mockSubmitted.action).toBe("https://api.wikitree.com/api.php");
+            expect(global.mockSubmitted.fields).toEqual({ action: "clientLogin", returnURL: window.location.href });
+        });
+
+        it("says who is logged in, and has no button", async () => {
+            global.WikiTreeAPI.cookie = jest.fn((name) => (name === "WikiTreeAPI_userName" ? "Robinson-27225" : ""));
+            await open();
+            expect(document.querySelector(".ncloud-login-state").textContent).toBe("Logged in as Robinson-27225");
+            expect(document.querySelector(".ncloud-login-button")).toBeNull();
+        });
+    });
+
+    describe("profiles that could not be read", () => {
+        afterEach(() => delete global.WikiTreeAPI.cookie);
+
+        it("says how many, and tells a member who is logged out to use the Apps button", async () => {
+            await loadFeature();
+            delete global.mockTree[9]; // a parent the API does not give (private, or needing a login)
+            await openView();
+            expect(status()).toMatch(
+                /1 profile could not be read: private profiles need an Apps login\. Use the Apps button to log in\./
+            );
+        });
+
+        it("says they are private when the member is logged in", async () => {
+            global.WikiTreeAPI.cookie = jest.fn((name) => (name === "WikiTreeAPI_userName" ? "Robinson-27225" : ""));
+            await loadFeature();
+            delete global.mockTree[9];
+            delete global.mockTree[3];
+            await openView();
+            expect(status()).toMatch(/2 profiles could not be read: they are private\./);
+        });
+
+        it("says nothing when every profile was read", async () => {
+            await open();
+            expect(status()).not.toMatch(/could not be read/);
         });
     });
 
