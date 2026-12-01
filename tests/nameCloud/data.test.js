@@ -7,6 +7,8 @@ const {
     MAX_CC_PAGES,
     MAX_GROUP_PROFILES,
     fetchAncestors,
+    fetchChildOf,
+    fetchDescendants,
     fetchGroup,
     fetchNearby,
     fetchScope,
@@ -221,12 +223,125 @@ describe("fetchNearby", () => {
     });
 });
 
+describe("fetchDescendants", () => {
+    // 10 has a child by birth (11), a child they adopted (12), and a grandchild by birth (13, the child of 11)
+    const FAMILY = {
+        10: person(10),
+        11: person(11, { Father: 10 }),
+        12: person(12, { Father: 10, BioFather: 20, DataStatus: { Father: 5 } }),
+        13: person(13, { Mother: 11 }),
+    };
+
+    it("asks for the descendants a page at a time and marks who is family by birth and who by adoption", async () => {
+        global.mockGetPeople = jest.fn(() => Promise.resolve(["", {}, FAMILY]));
+        const result = await fetchDescendants("X-10", 3);
+        expect(global.mockGetPeople.mock.calls[0][3]).toEqual({ descendants: 3, start: 0, limit: 1000 });
+        expect(global.mockGetPeople.mock.calls[0][2]).toEqual(expect.arrayContaining(["BioFather", "BirthLocation"]));
+        expect(summary(result)).toEqual({ 10: "bio", 11: "bio", 12: "adopt", 13: "bio" });
+        expect(result.rootId).toBe(10);
+        expect(result.truncated).toBe(false);
+    });
+
+    it("stops at the generations asked for", async () => {
+        global.mockGetPeople = jest.fn(() => Promise.resolve(["", {}, FAMILY]));
+        expect(Object.keys(summary(await fetchDescendants("X-10", 1))).sort()).toEqual(["10", "11", "12"]);
+    });
+
+    it("keeps reading pages while the API says there are more, and says when it was cut short", async () => {
+        global.mockGetPeople = jest
+            .fn()
+            .mockResolvedValueOnce(["Maximum number of profiles reached", {}, FAMILY])
+            .mockResolvedValueOnce(["", {}, { 14: person(14, { Father: 11 }) }]);
+        const result = await fetchDescendants("X-10", 4);
+        expect(global.mockGetPeople.mock.calls[1][3]).toEqual({ descendants: 4, start: 1000, limit: 1000 });
+        expect(Object.keys(summary(result)).sort()).toEqual(["10", "11", "12", "13", "14"]);
+        global.mockGetPeople = jest.fn(() => Promise.resolve(["Maximum number of profiles reached", {}, FAMILY]));
+        expect((await fetchDescendants("X-10", 4)).truncated).toBe(true);
+    });
+
+    it("counts a private stand-in as hidden, and gives nothing for a profile that cannot be found", async () => {
+        global.mockGetPeople = jest.fn(() =>
+            Promise.resolve(["", {}, { ...FAMILY, 15: { Id: 15, Name: "Private-15", LastNameAtBirth: "Private" } }])
+        );
+        expect((await fetchDescendants("X-10", 3)).hidden).toBe(1);
+        global.mockGetPeople = jest.fn(() => Promise.resolve(["", {}, {}]));
+        expect((await fetchDescendants("X-99", 3)).entries).toEqual([]);
+    });
+});
+
+describe("fetchChildOf", () => {
+    // 4 and 5 are the child's birth parents (4's parents are 6 and 7); 2 and 3 adopted the child (2's parents are 8 and 9)
+    it("makes the cloud from the two parents' families, the parents being generation 1", async () => {
+        const ids = async (generations) =>
+            Object.keys(summary(await fetchChildOf({ first: ["X-4", "X-5"] }, generations))).sort();
+        expect(await ids(1)).toEqual(["4", "5"]);
+        expect(await ids(2)).toEqual(["4", "5", "6", "7"]);
+        const result = await fetchChildOf({ first: ["X-4", "X-5"] }, 3);
+        expect(summary(result)).toEqual({ 4: "bio", 5: "bio", 6: "bio", 7: "bio" });
+        expect(result.roots.map((p) => p.Id)).toEqual([4, 5]);
+        expect(result.missing).toEqual([]);
+    });
+
+    it("marks the second couple's whole family as adoptive when they are the adoptive parents", async () => {
+        const result = await fetchChildOf({ first: ["X-4", "X-5"], second: ["X-2", "X-3"], secondKind: "adoptive" }, 3);
+        expect(summary(result)).toEqual({
+            4: "bio",
+            5: "bio",
+            6: "bio",
+            7: "bio",
+            2: "adopt",
+            3: "adopt",
+            8: "adopt",
+            9: "adopt",
+        });
+        expect(result.roots.map((p) => p.Id)).toEqual([4, 5, 2, 3]);
+    });
+
+    it("turns it around when the second couple are the birth parents", async () => {
+        const result = await fetchChildOf({ first: ["X-2", "X-3"], second: ["X-4", "X-5"], secondKind: "birth" }, 2);
+        expect(summary(result)).toEqual({
+            2: "adopt",
+            3: "adopt",
+            8: "adopt",
+            9: "adopt",
+            4: "bio",
+            5: "bio",
+            6: "bio",
+            7: "bio",
+        });
+    });
+
+    it("names the ids no profile was found for, and still draws the others", async () => {
+        const result = await fetchChildOf({ first: ["X-4", "X-99"] }, 2);
+        expect(result.missing).toEqual(["X-99"]);
+        expect(Object.keys(summary(result)).sort()).toEqual(["4", "6", "7"]);
+    });
+
+    it("counts someone common to both families once, with every kind of connection", async () => {
+        TREE[5] = person(5, { Father: 6, Mother: 7 }); // 4 and 5 are siblings, both children of 6 and 7
+        try {
+            const result = await fetchChildOf({ first: ["X-4", "X-5"] }, 3);
+            expect(result.entries.filter((e) => e.person.Id === 6)).toHaveLength(1);
+        } finally {
+            TREE[5] = person(5);
+        }
+    });
+});
+
 describe("fetchScope", () => {
     it("picks the right fetch for each reach", async () => {
         expect(Object.keys(summary(await fetchScope("ancestors", "X-1", 1))).sort()).toEqual(["1", "2", "3", "4", "5"]);
         global.mockGetPeople = jest.fn(() => Promise.resolve(["", {}, { 1: TREE[1] }]));
         expect(Object.keys(summary(await fetchScope("cc7", "X-1", 7)))).toEqual(["1"]);
         expect(global.mockGetPeople.mock.calls[0][3]).toEqual(expect.objectContaining({ nuclear: 7 }));
+        expect((await fetchScope("descendants", "X-1", 2)).rootId).toBe(1);
+        expect(global.mockGetPeople.mock.calls[1][3]).toEqual(expect.objectContaining({ descendants: 2 }));
+    });
+
+    it("puts the starting profile first among the parents of a child with no profile", async () => {
+        const result = await fetchScope("parents", "X-4", 2, () => {}, { parents: { first: ["X-5"], second: [] } });
+        expect(result.roots.map((p) => p.Id)).toEqual([4, 5]);
+        expect(Object.keys(summary(result)).sort()).toEqual(["4", "5", "6", "7"]);
     });
 });
 

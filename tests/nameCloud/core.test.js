@@ -55,7 +55,10 @@ import {
     wordCells,
     hslToHex,
     lifeEvent,
+    mergeEntries,
     parentEdges,
+    parseWikiTreeId,
+    reachDescendants,
     reachFrom,
     reachNearby,
     relationNote,
@@ -605,11 +608,84 @@ describe("every surname gets a place if there is room anywhere", () => {
 });
 
 describe("scopes", () => {
-    it("offers ancestors and CC7, with limits for the + and - buttons", () => {
-        expect(SCOPES.map((x) => x.id)).toEqual(["ancestors", "cc7", "category", "search"]);
+    it("offers the reaches, with limits for the + and - buttons", () => {
+        expect(SCOPES.map((x) => x.id)).toEqual(["ancestors", "descendants", "parents", "cc7", "category", "search"]);
         expect(scopeById("cc7")).toMatchObject({ units: "degrees", min: 1, max: 10, start: 7 });
         expect(scopeById("ancestors")).toMatchObject({ units: "generations", min: 2, max: 12 });
+        // the API gives at most 10 generations of descendants
+        expect(scopeById("descendants")).toMatchObject({ units: "generations", min: 1, max: 10 });
+        // a child's parents are generation 1, so one generation is just the parents
+        expect(scopeById("parents")).toMatchObject({ units: "generations", min: 1, max: 12 });
         expect(scopeById("nonsense").id).toBe("ancestors");
+    });
+});
+
+describe("parseWikiTreeId", () => {
+    it("takes an ID, a profile number or the address of a profile", () => {
+        expect(parseWikiTreeId("Smith-123")).toBe("Smith-123");
+        expect(parseWikiTreeId("  smith-123 ")).toBe("Smith-123");
+        expect(parseWikiTreeId("Van der Berg-4")).toBe("Van_der_Berg-4");
+        expect(parseWikiTreeId("https://www.wikitree.com/wiki/Ketcham-879")).toBe("Ketcham-879");
+        expect(parseWikiTreeId("https://www.wikitree.com/wiki/Ketcham-879#Biography")).toBe("Ketcham-879");
+        expect(parseWikiTreeId("https://www.wikitree.com/wiki/Wolfe-1?x=1")).toBe("Wolfe-1");
+        expect(parseWikiTreeId("12345")).toBe("12345");
+    });
+
+    it("gives nothing for what is not one", () => {
+        ["", "   ", "Smith", "Smith-", "my mother", "Smith-12a", null, undefined].forEach((text) =>
+            expect(parseWikiTreeId(text)).toBe("")
+        );
+    });
+});
+
+describe("mergeEntries", () => {
+    const entry = (Id, bio, adopt) => ({ person: { Id }, bio, adopt });
+
+    it("lists each person once, with every kind of connection the lists gave", () => {
+        const merged = mergeEntries([
+            [entry(1, true, false), entry(2, true, false)],
+            [entry(2, false, true), entry(3, false, true)],
+        ]);
+        expect(merged.map((e) => [e.person.Id, e.bio, e.adopt])).toEqual([
+            [1, true, false],
+            [2, true, true],
+            [3, false, true],
+        ]);
+    });
+
+    it("keeps private stand-ins (no real id) apart, and copes with nothing", () => {
+        expect(mergeEntries([[entry(-1, true, false)], [entry(-1, true, false)]])).toHaveLength(2);
+        expect(mergeEntries([])).toEqual([]);
+        expect(mergeEntries([undefined])).toEqual([]);
+    });
+});
+
+describe("reachDescendants", () => {
+    const kid = (Id, extra) => ({ Id, ...extra });
+
+    it("goes down by generations, and marks a child the root or a descendant adopted as adoptive family", () => {
+        const people = [
+            kid(1),
+            kid(2, { Father: 1 }),
+            kid(3, { Father: 1, BioFather: 9, DataStatus: { Father: 5 } }),
+            kid(4, { Mother: 3 }),
+            kid(5, { Father: 2 }),
+            kid(6, { Father: 5 }),
+        ];
+        const reach = (generations) => Object.fromEntries([...reachDescendants(people, 1, generations)]);
+        expect(reach(1)).toEqual({
+            1: { bio: true, adopt: false },
+            2: { bio: true, adopt: false },
+            3: { bio: false, adopt: true },
+        });
+        expect(Object.keys(reach(2)).sort()).toEqual(["1", "2", "3", "4", "5"]);
+        // 4 is a birth child of 3, but 3 is the root's adopted child
+        expect(reach(2)[4]).toEqual({ bio: false, adopt: true });
+        expect(reach(3)[6]).toEqual({ bio: true, adopt: false });
+    });
+
+    it("gives only the root when nobody comes from them", () => {
+        expect([...reachDescendants([{ Id: 1 }], 1, 5).keys()]).toEqual([1]);
     });
 });
 

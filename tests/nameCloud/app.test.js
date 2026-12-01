@@ -146,7 +146,7 @@ beforeEach(() => {
     global.mockTree = makeTree();
     global.mockGetPeople = jest.fn((app, keys, fields, options) => {
         const tree = global.mockTree;
-        if (options && options.nuclear) return Promise.resolve(["", {}, tree]);
+        if (options && (options.nuclear || options.descendants)) return Promise.resolve(["", {}, tree]);
         const people = {};
         [].concat(keys).forEach((k) => {
             const found = Object.values(tree).find((p) => p.Id === Number(k) || p.Name === k);
@@ -544,7 +544,7 @@ describe("Name Cloud", () => {
         it("offers both, and asks for a name or a search instead of generations", async () => {
             await open();
             const scopes = [...document.getElementById("ncloudScope").options].map((o) => o.value);
-            expect(scopes).toEqual(["ancestors", "cc7", "category", "search"]);
+            expect(scopes).toEqual(["ancestors", "descendants", "parents", "cc7", "category", "search"]);
             expect(document.getElementById("ncloudQueryBox").hidden).toBe(true);
             await change("#ncloudScope", "category");
             expect(document.getElementById("ncloudQueryBox").hidden).toBe(false);
@@ -872,6 +872,181 @@ describe("Name Cloud", () => {
         });
     });
 
+    describe("reach: descendants", () => {
+        // 2 Gant adopted 1 Robinson; 4 Cave is 1's birth father
+        it("shows the people who come from the profile, with adopted children as adoptive family", async () => {
+            await loadFeature();
+            global.mockOptions = { ...START, scope: "descendants", generations: undefined };
+            await openView("2");
+            expect(document.getElementById("ncloudScope").value).toBe("descendants");
+            expect(document.getElementById("ncloudAmount").textContent).toBe("4 generations");
+            expect(global.mockGetPeople.mock.calls.some((c) => c[3] && c[3].descendants === 4)).toBe(true);
+            expect(distinctWords()).toEqual(["GANT", "ROBINSON"]);
+            expect(status()).toMatch(/\(Descendants, 4 generations, biological and adoptive\)/);
+            await change("#ncloudAdopt", false);
+            expect(distinctWords()).toEqual(["GANT"]);
+            await change("#ncloudAdopt", true);
+            await change("#ncloudBio", false);
+            expect(distinctWords()).toEqual(["ROBINSON"]);
+        });
+
+        it("has 1 to 10 generations to add or take away", async () => {
+            await loadFeature();
+            await openView("4");
+            await change("#ncloudScope", "descendants");
+            expect(distinctWords()).toEqual(["CAVE", "ROBINSON"]);
+            for (let i = 0; i < 5; i++) await click("#ncloudFewer");
+            expect(document.getElementById("ncloudAmount").textContent).toBe("1 generation");
+            expect(document.getElementById("ncloudFewer").disabled).toBe(true);
+            for (let i = 0; i < 9; i++) await click("#ncloudMore");
+            expect(document.getElementById("ncloudAmount").textContent).toBe("10 generations");
+            expect(document.getElementById("ncloudMore").disabled).toBe(true);
+        });
+
+        it("shows only the profile, and says so, when nobody comes from them", async () => {
+            await loadFeature();
+            await openView("1");
+            await change("#ncloudScope", "descendants");
+            expect(distinctWords()).toEqual(["ROBINSON"]);
+            expect(status()).toMatch(
+                /No children are recorded for this profile \(or they are private\), so only they are shown\./
+            );
+        });
+
+        it("says when the API gave only part of a big family", async () => {
+            await loadFeature();
+            global.mockGetPeople = jest.fn(() =>
+                Promise.resolve(["Maximum number of profiles reached", {}, { 2: global.mockTree[2] }])
+            );
+            global.mockOptions = { ...START, scope: "descendants" };
+            await openView("2");
+            expect(status()).toMatch(/Only the first 60,000 people were read\./);
+        });
+    });
+
+    describe("reach: a child of two parents", () => {
+        // 4 Cave and 5 Dunn are parents of 1 Robinson by birth (4's father is 6 Cave); 2 Gant and 3 Hale adopted 1 (2's parents are 8 Gant and 9 Moss)
+        const choose = async () => {
+            await loadFeature();
+            await openView("4");
+            await change("#ncloudScope", "parents");
+        };
+        const callsFor = (keyName) => global.mockGetPeople.mock.calls.filter((c) => [].concat(c[1]).includes(keyName));
+
+        it("starts from this profile as one parent and asks for the other", async () => {
+            await choose();
+            expect(document.getElementById("ncloudParentsBox").hidden).toBe(false);
+            expect(document.getElementById("ncloudQueryBox").hidden).toBe(true);
+            expect(document.getElementById("ncloudSideLabel").hidden).toBe(true);
+            expect(document.querySelector(".ncloud-stepper").hidden).toBe(false);
+            expect(document.getElementById("ncloudParent1").textContent).toBe("Cave-4");
+            expect(document.getElementById("ncloudAmount").textContent).toBe("6 generations");
+            expect(distinctWords()).toEqual(["CAVE"]);
+            expect(status()).toMatch(/Type the other parent's WikiTree ID above and press Draw\./);
+        });
+
+        it("draws the two families when the other parent is typed, and Enter works as well as Draw", async () => {
+            await choose();
+            await change("#ncloudParent2", "Dunn-5");
+            await click("#ncloudParentsGo");
+            expect(distinctWords()).toEqual(["CAVE", "DUNN"]);
+            expect(status()).toMatch(/\(A child of two parents, 6 generations, biological and adoptive\)/);
+            expect(status()).not.toMatch(/Type the other parent/);
+            await change("#ncloudParent2", "https://www.wikitree.com/wiki/Hale-3");
+            document
+                .getElementById("ncloudParent2")
+                .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+            await settle();
+            expect(distinctWords()).toEqual(["CAVE", "HALE"]);
+        });
+
+        it("counts the parents as generation 1, so one generation is only the parents", async () => {
+            await choose();
+            await change("#ncloudParent2", "Dunn-5");
+            await click("#ncloudParentsGo");
+            for (let i = 0; i < 5; i++) await click("#ncloudFewer");
+            expect(document.getElementById("ncloudAmount").textContent).toBe("1 generation");
+            expect(distinctWords()).toEqual(["CAVE", "DUNN"]);
+            expect(document.querySelectorAll(".ncloud-word").length).toBe(2);
+        });
+
+        it("adds a second couple for an adopted child, and shows each family on its own", async () => {
+            await choose();
+            await change("#ncloudParent2", "Dunn-5");
+            expect(document.getElementById("ncloudExtraParents").hidden).toBe(true);
+            await click("#ncloudAdopted");
+            expect(document.getElementById("ncloudExtraParents").hidden).toBe(false);
+            expect(document.getElementById("ncloudAdopted").getAttribute("aria-expanded")).toBe("true");
+            expect(document.getElementById("ncloudExtraKind").value).toBe("adoptive");
+            await change("#ncloudParent3", "Gant-2");
+            await change("#ncloudParent4", "Hale-3");
+            await click("#ncloudParentsGo");
+            expect(distinctWords()).toEqual(["CAVE", "DUNN", "GANT", "HALE", "MOSS"]);
+            await change("#ncloudAdopt", false);
+            expect(distinctWords()).toEqual(["CAVE", "DUNN"]);
+            await change("#ncloudAdopt", true);
+            await change("#ncloudBio", false);
+            expect(distinctWords()).toEqual(["GANT", "HALE", "MOSS"]);
+            // the other way round: the second couple are the birth parents, so the first two are adoptive
+            await change("#ncloudBio", true);
+            await change("#ncloudExtraKind", "birth");
+            await change("#ncloudAdopt", false);
+            expect(distinctWords()).toEqual(["GANT", "HALE", "MOSS"]);
+        });
+
+        it("asks again for a new pair of parents, and not for one it has read", async () => {
+            await choose();
+            await change("#ncloudParent2", "Dunn-5");
+            await click("#ncloudParentsGo");
+            const calls = global.mockGetPeople.mock.calls.length;
+            await change("#ncloudParent2", "Hale-3");
+            await click("#ncloudParentsGo");
+            expect(global.mockGetPeople.mock.calls.length).toBeGreaterThan(calls);
+            const again = global.mockGetPeople.mock.calls.length;
+            await change("#ncloudParent2", "Dunn-5");
+            await click("#ncloudParentsGo");
+            expect(global.mockGetPeople.mock.calls.length).toBe(again);
+            expect(distinctWords()).toEqual(["CAVE", "DUNN"]);
+        });
+
+        it("says so when what was typed is not a WikiTree ID, without asking WikiTree", async () => {
+            await choose();
+            const calls = global.mockGetPeople.mock.calls.length;
+            await change("#ncloudParent2", "my sister");
+            await click("#ncloudParentsGo");
+            expect(status()).toMatch(/"my sister" is not a WikiTree ID/);
+            expect(global.mockGetPeople.mock.calls.length).toBe(calls);
+        });
+
+        it("names a parent no profile was found for, and still draws the other", async () => {
+            await choose();
+            await change("#ncloudParent2", "Nobody-99");
+            await click("#ncloudParentsGo");
+            expect(status()).toMatch(/No profile was found for Nobody-99: check the WikiTree ID\./);
+            expect(distinctWords()).toEqual(["CAVE"]);
+            expect(callsFor("Nobody-99").length).toBeGreaterThan(0);
+        });
+
+        it("starts as the options say, and names the parents in a saved title", async () => {
+            await loadFeature();
+            global.mockOptions = {
+                ...START,
+                scope: "parents",
+                generations: 6,
+                parent2: "Dunn-5",
+                parent3: "Gant-2",
+                parent4: "Hale-3",
+                secondset: "adoptive",
+            };
+            await openView("4");
+            expect(document.getElementById("ncloudScope").value).toBe("parents");
+            expect(document.getElementById("ncloudParent2").value).toBe("Dunn-5");
+            expect(document.getElementById("ncloudExtraParents").hidden).toBe(false);
+            expect(distinctWords()).toEqual(["CAVE", "DUNN", "GANT", "HALE", "MOSS"]);
+            expect(document.getElementById("ncloudParent1").textContent).toBe("Cave-4");
+        });
+    });
+
     describe("one side of the family", () => {
         it("shows the paternal side or the maternal side, for ancestors only", async () => {
             await open();
@@ -1001,7 +1176,7 @@ describe("Name Cloud", () => {
         it("is shown under the picture, linked to the list of changes", async () => {
             await open();
             const link = document.querySelector("#ncloudVersion a");
-            expect(link.textContent).toBe("Name Cloud 1.0.0");
+            expect(link.textContent).toBe(`Name Cloud ${require("../../views/nameCloud/name_cloud_core.js").VERSION}`);
             expect(link.href).toMatch(/views\/nameCloud\/CHANGELOG\.md$/);
         });
     });
