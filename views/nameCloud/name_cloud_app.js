@@ -16,6 +16,9 @@ import {
     DEFAULT_NAME_OPTIONS,
     PALETTES,
     VERSION,
+    AUTHOR_ID,
+    AUTHOR_URL,
+    HELP_URL,
     setPalette,
     BANNER_SCREENS,
     DEFAULT_BANNER_SCREEN,
@@ -511,6 +514,26 @@ export function mountApp(container, key, options) {
     })
         .text(`Name Cloud ${VERSION}`)
         .appendTo(find("#ncloudVersion"));
+    // who made it, and where its help is
+    find("#ncloudVersion")
+        .append(" · Created by ")
+        .append(
+            $("<a>", {
+                href: AUTHOR_URL,
+                target: "_blank",
+                rel: "noopener",
+                title: "The author's WikiTree profile",
+            }).text(AUTHOR_ID)
+        )
+        .append(" · ")
+        .append(
+            $("<a>", {
+                href: HELP_URL,
+                target: "_blank",
+                rel: "noopener",
+                title: "About and how to use Name Cloud, on WikiTree",
+            }).text("Help")
+        );
 
     const say = (text, isError = false) =>
         find("#ncloudStatus").text(text).removeAttr("title").toggleClass("ncloud-error", isError);

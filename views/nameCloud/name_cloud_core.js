@@ -11,6 +11,11 @@ Created By: Azure Robinson (Robinson-27225)
  */
 export const VERSION = "1.1.0";
 
+/** The author's WikiTree ID and profile, and the app's help page on WikiTree, linked under the picture. */
+export const AUTHOR_ID = "Robinson-27225";
+export const AUTHOR_URL = `https://www.wikitree.com/wiki/${AUTHOR_ID}`;
+export const HELP_URL = "https://www.wikitree.com/wiki/Space:Name_Cloud";
+
 export const WIDTH = 1000;
 export const HEIGHT = 880;
 export const CELL = 2; // the layout grid is CELL logical pixels per cell: fine enough for the smallest names to sit close together

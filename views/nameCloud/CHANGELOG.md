@@ -3,6 +3,11 @@
 The version is shown under the picture, and is `VERSION` in `name_cloud_core.js`. A new feature or choice raises the second number, a fix
 the third, and a change that stops older links or saved choices working the first.
 
+## Not yet released
+
+- Under the picture, after the version, a link to the author's WikiTree profile (Robinson-27225) and a **Help** link to the Name Cloud page
+  on WikiTree (https://www.wikitree.com/wiki/Space:Name_Cloud), as in the other apps.
+
 ## 1.1.0 (1 December 2026)
 
 **New reaches**

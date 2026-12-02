@@ -1179,6 +1179,25 @@ describe("Name Cloud", () => {
             expect(link.textContent).toBe(`Name Cloud ${require("../../views/nameCloud/name_cloud_core.js").VERSION}`);
             expect(link.href).toMatch(/views\/nameCloud\/CHANGELOG\.md$/);
         });
+
+        it("links the author's profile and the help page on WikiTree, opening in a new tab", async () => {
+            await open();
+            const links = [...document.querySelectorAll("#ncloudVersion a")];
+            expect(links.map((a) => a.textContent)).toEqual([
+                expect.stringMatching(/^Name Cloud \d+\.\d+\.\d+$/),
+                "Robinson-27225",
+                "Help",
+            ]);
+            expect(links[1].href).toBe("https://www.wikitree.com/wiki/Robinson-27225");
+            expect(links[2].href).toBe("https://www.wikitree.com/wiki/Space:Name_Cloud");
+            [links[1], links[2]].forEach((a) => {
+                expect(a.target).toBe("_blank");
+                expect(a.rel).toContain("noopener");
+            });
+            expect(document.getElementById("ncloudVersion").textContent).toMatch(
+                /^Name Cloud \d+\.\d+\.\d+ · Created by Robinson-27225 · Help$/
+            );
+        });
     });
 
     describe("progress while reading", () => {
