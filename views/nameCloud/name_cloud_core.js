@@ -9,7 +9,7 @@ Created By: Azure Robinson (Robinson-27225)
  * The version of the app, shown under the picture and kept in step with the top of CHANGELOG.md. A new feature or choice raises the
  * second number, a fix the third, and a change that stops older links or saved choices working the first.
  */
-export const VERSION = "1.1.0";
+export const VERSION = "1.1.1";
 
 /** The author's WikiTree ID and profile, and the app's help page on WikiTree, linked under the picture. */
 export const AUTHOR_ID = "Robinson-27225";
